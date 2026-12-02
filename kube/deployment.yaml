@@ -26,6 +26,13 @@ spec:
         - name: chrome-devtools-mcp
           image: ghcr.io/programmerq/chrome-devtools-mcp:latest
           imagePullPolicy: Always
+          env:
+            - name: TELEPORT_PROXY_URL
+              value: https://jeff.beams.sh
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
           ports:
             - name: mcp
               containerPort: 8080
@@ -33,10 +40,6 @@ spec:
           volumeMounts:
             - name: profile
               mountPath: /data
-            - name: api-key
-              mountPath: /run/secrets/mcp-api-key
-              subPath: mcp-api-key
-              readOnly: true
           readinessProbe:
             httpGet:
               path: /healthz
@@ -60,6 +63,3 @@ spec:
         - name: profile
           persistentVolumeClaim:
             claimName: chrome-devtools-profile
-        - name: api-key
-          secret:
-            secretName: chrome-devtools-mcp-api-key

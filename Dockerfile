@@ -27,6 +27,13 @@ RUN npm install --global \
       "supergateway@${SUPERGATEWAY_VERSION}" \
     && npm cache clean --force
 
+ARG JOSE_VERSION=6.2.19
+
+COPY teleport-auth.mjs /opt/teleport-auth/teleport-auth.mjs
+
+RUN npm install --prefix /opt/teleport-auth --no-save "jose@${JOSE_VERSION}" \
+    && npm cache clean --force
+
 RUN groupadd --gid 10001 browser \
     && useradd --uid 10001 --gid 10001 --create-home --home-dir /home/browser browser \
     && install -d -o browser -g browser /data/chrome

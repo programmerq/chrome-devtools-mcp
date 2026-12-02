@@ -49,18 +49,26 @@ supergateway \
   --stateful \
   --streamableHttpPath /mcp \
   --healthEndpoint /healthz \
-  --port 8080 \
-  --host 0.0.0.0 \
-  --apiKeyFile /run/secrets/mcp-api-key &
+  --port 8081 \
+  --host 127.0.0.1 &
 gateway_pid=$!
 
-stopping=0
-trap 'stopping=1; kill -TERM "$gateway_pid" "$chrome_pid" 2>/dev/null || true' TERM INT
+# The URI Teleport's Kubernetes discovery gives this app, which Teleport puts
+# in the JWT's audience.
+if [ -z "${TELEPORT_APP_URI:-}" ] && [ -n "${POD_NAMESPACE:-}" ]; then
+  export TELEPORT_APP_URI="mcp+http://chrome-devtools-mcp.${POD_NAMESPACE}.svc.${CLUSTER_DOMAIN:-cluster.local}:8080/mcp"
+fi
 
-# Exit when either process stops, so the container restarts as a whole.
+LISTEN_PORT=8080 UPSTREAM_PORT=8081 node /opt/teleport-auth/teleport-auth.mjs &
+auth_pid=$!
+
+stopping=0
+trap 'stopping=1; kill -TERM "$auth_pid" "$gateway_pid" "$chrome_pid" 2>/dev/null || true' TERM INT
+
+# Exit when any process stops, so the container restarts as a whole.
 status=0
-wait -n "$chrome_pid" "$gateway_pid" || status=$?
-kill -TERM "$gateway_pid" "$chrome_pid" 2>/dev/null || true
+wait -n "$chrome_pid" "$gateway_pid" "$auth_pid" || status=$?
+kill -TERM "$auth_pid" "$gateway_pid" "$chrome_pid" 2>/dev/null || true
 wait || true
 if [ "$stopping" -eq 1 ]; then
   exit 0
