@@ -2,6 +2,7 @@
 set -euo pipefail
 
 CHROME_BIN="${CHROME_BIN:-google-chrome}"
+CHROME_SANDBOX="${CHROME_SANDBOX:-true}"
 PROFILE_DIR=/data/chrome
 DEBUG_PORT=9222
 BROWSER_URL="http://127.0.0.1:${DEBUG_PORT}"
@@ -12,11 +13,25 @@ mkdir -p "$PROFILE_DIR"
 # different hostname, so Chrome would refuse to open the profile.
 rm -f "$PROFILE_DIR"/SingletonLock "$PROFILE_DIR"/SingletonSocket "$PROFILE_DIR"/SingletonCookie
 
+sandbox_args=()
+if [ "$CHROME_SANDBOX" = "true" ]; then
+  # Chrome builds its sandbox from user namespaces, which the default
+  # container seccomp profile blocks.
+  if ! unshare --user true 2>/dev/null; then
+    echo "entrypoint: Chrome's sandbox needs user namespaces, which this container can't create." >&2
+    echo "entrypoint: run the pod with a seccomp profile that allows them (e.g. Unconfined), or set CHROME_SANDBOX=false." >&2
+    exit 1
+  fi
+else
+  echo "entrypoint: CHROME_SANDBOX=false, running Chrome without its sandbox" >&2
+  sandbox_args=(--no-sandbox)
+fi
+
 # supergateway starts one chrome-devtools-mcp per MCP session. They all attach
 # to this one browser instead of each launching Chrome on the same profile.
 "$CHROME_BIN" \
   --headless \
-  --no-sandbox \
+  "${sandbox_args[@]}" \
   --disable-dev-shm-usage \
   --no-first-run \
   --no-default-browser-check \
@@ -52,12 +67,6 @@ supergateway \
   --port 8081 \
   --host 127.0.0.1 &
 gateway_pid=$!
-
-# The URI Teleport's Kubernetes discovery gives this app, which Teleport puts
-# in the JWT's audience.
-if [ -z "${TELEPORT_APP_URI:-}" ] && [ -n "${POD_NAMESPACE:-}" ]; then
-  export TELEPORT_APP_URI="mcp+http://chrome-devtools-mcp.${POD_NAMESPACE}.svc.${CLUSTER_DOMAIN:-cluster.local}:8080/mcp"
-fi
 
 LISTEN_PORT=8080 UPSTREAM_PORT=8081 node /opt/teleport-auth/teleport-auth.mjs &
 auth_pid=$!

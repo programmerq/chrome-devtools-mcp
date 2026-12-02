@@ -33,6 +33,19 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            # The URI Teleport's Kubernetes discovery gives the Service in
+            # service.yaml; Teleport puts it in the JWT's audience.
+            - name: TELEPORT_APP_URI
+              value: mcp+http://chrome-devtools-mcp.$(POD_NAMESPACE).svc.cluster.local:8080/mcp
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            # Chrome's own sandbox needs user namespaces, which the runtime's
+            # default seccomp profile blocks. Chrome applies its own, stricter
+            # seccomp filter to the processes that render web content.
+            seccompProfile:
+              type: Unconfined
           ports:
             - name: mcp
               containerPort: 8080

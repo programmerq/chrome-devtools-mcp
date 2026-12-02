@@ -13,13 +13,17 @@ concurrency:
   group: publish-ghcr
   cancel-in-progress: false
 
-jobs:
-  publish:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
+env:
+  IMAGE: ghcr.io/programmerq/chrome-devtools-mcp
 
+jobs:
+  # Looked up once so every platform builds the same versions.
+  versions:
+    runs-on: ubuntu-latest
+    outputs:
+      chrome_devtools_mcp: ${{ steps.versions.outputs.chrome_devtools_mcp }}
+      supergateway: ${{ steps.versions.outputs.supergateway }}
+    steps:
       - name: Get upstream versions
         id: versions
         env:
@@ -40,8 +44,20 @@ jobs:
           echo "chrome_devtools_mcp=$version" >> "$GITHUB_OUTPUT"
           echo "supergateway=$supergateway_version" >> "$GITHUB_OUTPUT"
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+  build:
+    needs: versions
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -53,18 +69,75 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push
+      - name: Build and push by digest
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
-          push: true
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ matrix.platform }}
           build-args: |
-            CHROME_DEVTOOLS_MCP_VERSION=${{ steps.versions.outputs.chrome_devtools_mcp }}
-            SUPERGATEWAY_VERSION=${{ steps.versions.outputs.supergateway }}
-          tags: |
-            ghcr.io/programmerq/chrome-devtools-mcp:latest
-            ghcr.io/programmerq/chrome-devtools-mcp:${{ steps.versions.outputs.chrome_devtools_mcp }}
+            CHROME_DEVTOOLS_MCP_VERSION=${{ needs.versions.outputs.chrome_devtools_mcp }}
+            SUPERGATEWAY_VERSION=${{ needs.versions.outputs.supergateway }}
           labels: |
             org.opencontainers.image.source=https://github.com/programmerq/chrome-devtools-mcp
-            org.opencontainers.image.version=${{ steps.versions.outputs.chrome_devtools_mcp }}
+            org.opencontainers.image.version=${{ needs.versions.outputs.chrome_devtools_mcp }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Export digest
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          digest="${{ steps.build.outputs.digest }}"
+          touch "$RUNNER_TEMP/digests/${digest#sha256:}"
+
+      - name: Platform name
+        id: platform
+        run: echo "pair=${PLATFORM//\//-}" >> "$GITHUB_OUTPUT"
+        env:
+          PLATFORM: ${{ matrix.platform }}
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v4
+        with:
+          name: digests-${{ steps.platform.outputs.pair }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    needs: [versions, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digests-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create and push multi-arch tags
+        working-directory: ${{ runner.temp }}/digests
+        env:
+          VERSION: ${{ needs.versions.outputs.chrome_devtools_mcp }}
+        run: |
+          set -euo pipefail
+          sources=()
+          for digest in *; do
+            sources+=("$IMAGE@sha256:$digest")
+          done
+          docker buildx imagetools create \
+            --tag "$IMAGE:latest" \
+            --tag "$IMAGE:$VERSION" \
+            "${sources[@]}"
+
+      - name: Inspect
+        run: docker buildx imagetools inspect "$IMAGE:latest"
