@@ -1,0 +1,69 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chrome-devtools-mcp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: chrome-devtools-mcp
+  template:
+    metadata:
+      labels:
+        app: chrome-devtools-mcp
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: chrome-devtools-mcp
+          image: programmerq/chrome-devtools-mcp
+          imagePullPolicy: IfNotPresent
+          command: ["mcp-proxy"]
+          args:
+            - --transport
+            - streamablehttp
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8080"
+            - --
+            - npx
+            - --yes
+            - chrome-devtools-mcp@PINNED_VERSION
+            - --no-usage-statistics
+            - --user-data-dir=/data/chrome
+          env:
+            - name: CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS
+              value: "1"
+          ports:
+            - name: mcp
+              containerPort: 8080
+              protocol: TCP
+          volumeMounts:
+            - name: profile
+              mountPath: /data
+          readinessProbe:
+            tcpSocket:
+              port: mcp
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: mcp
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 4Gi
+      volumes:
+        - name: profile
+          persistentVolumeClaim:
+            claimName: chrome-devtools-profile

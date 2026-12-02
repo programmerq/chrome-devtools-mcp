@@ -1,0 +1,70 @@
+name: Build and publish
+
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: publish-ghcr
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Get upstream versions
+        id: versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          tag="$(gh api repos/ChromeDevTools/chrome-devtools-mcp/releases/latest --jq .tag_name)"
+          version="${tag#chrome-devtools-mcp-v}"
+
+          if [ "$version" = "$tag" ]; then
+            echo "Unexpected Chrome DevTools MCP release tag: $tag" >&2
+            exit 1
+          fi
+
+          supergateway_version="$(npm view supergateway version)"
+
+          echo "chrome_devtools_mcp=$version" >> "$GITHUB_OUTPUT"
+          echo "supergateway=$supergateway_version" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64
+          build-args: |
+            CHROME_DEVTOOLS_MCP_VERSION=${{ steps.versions.outputs.chrome_devtools_mcp }}
+            SUPERGATEWAY_VERSION=${{ steps.versions.outputs.supergateway }}
+          tags: |
+            ghcr.io/programmerq/chrome-devtools-mcp:latest
+            ghcr.io/programmerq/chrome-devtools-mcp:${{ steps.versions.outputs.chrome_devtools_mcp }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/programmerq/chrome-devtools-mcp
+            org.opencontainers.image.version=${{ steps.versions.outputs.chrome_devtools_mcp }}
