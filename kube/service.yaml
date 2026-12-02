@@ -6,7 +6,8 @@ metadata:
   annotations:
     teleport.dev/discovery-type: app
     teleport.dev/name: chrome-devtools-mcp
-    teleport.dev/protocol: mcp
+    teleport.dev/protocol: mcp+http
+    teleport.dev/path: /mcp
 spec:
   type: ClusterIP
   selector:

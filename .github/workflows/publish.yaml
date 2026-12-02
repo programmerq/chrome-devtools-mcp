@@ -58,7 +58,7 @@ jobs:
         with:
           context: .
           push: true
-          platforms: linux/amd64
+          platforms: linux/amd64,linux/arm64
           build-args: |
             CHROME_DEVTOOLS_MCP_VERSION=${{ steps.versions.outputs.chrome_devtools_mcp }}
             SUPERGATEWAY_VERSION=${{ steps.versions.outputs.supergateway }}

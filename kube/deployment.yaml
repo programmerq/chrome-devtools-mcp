@@ -5,6 +5,10 @@ metadata:
   name: chrome-devtools-mcp
 spec:
   replicas: 1
+  # The Chrome profile lives on a ReadWriteOnce volume and can only be used by
+  # one browser at a time, so never run old and new pods side by side.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: chrome-devtools-mcp
@@ -15,30 +19,13 @@ spec:
     spec:
       securityContext:
         runAsNonRoot: true
-        runAsUser: 1000
-        runAsGroup: 1000
-        fsGroup: 1000
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
       containers:
         - name: chrome-devtools-mcp
-          image: programmerq/chrome-devtools-mcp
-          imagePullPolicy: IfNotPresent
-          command: ["mcp-proxy"]
-          args:
-            - --transport
-            - streamablehttp
-            - --host
-            - 0.0.0.0
-            - --port
-            - "8080"
-            - --
-            - npx
-            - --yes
-            - chrome-devtools-mcp@PINNED_VERSION
-            - --no-usage-statistics
-            - --user-data-dir=/data/chrome
-          env:
-            - name: CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS
-              value: "1"
+          image: ghcr.io/programmerq/chrome-devtools-mcp:latest
+          imagePullPolicy: Always
           ports:
             - name: mcp
               containerPort: 8080
@@ -46,13 +33,19 @@ spec:
           volumeMounts:
             - name: profile
               mountPath: /data
+            - name: api-key
+              mountPath: /run/secrets/mcp-api-key
+              subPath: mcp-api-key
+              readOnly: true
           readinessProbe:
-            tcpSocket:
+            httpGet:
+              path: /healthz
               port: mcp
-            initialDelaySeconds: 10
+            initialDelaySeconds: 5
             periodSeconds: 10
           livenessProbe:
-            tcpSocket:
+            httpGet:
+              path: /healthz
               port: mcp
             initialDelaySeconds: 30
             periodSeconds: 20
@@ -67,3 +60,6 @@ spec:
         - name: profile
           persistentVolumeClaim:
             claimName: chrome-devtools-profile
+        - name: api-key
+          secret:
+            secretName: chrome-devtools-mcp-api-key
